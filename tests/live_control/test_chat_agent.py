@@ -156,7 +156,7 @@ def provider_endpoint():
                     chunk({"content": text[offset:offset+3]})
                 if script["mode"] == "broken":
                     return
-                chunk({}, script.get("finish_reason", "stop"))
+                chunk({}, script.get("summary_finish_reason", "stop") if summary else script.get("finish_reason", "stop"))
             self.wfile.write(b"data: [DONE]\n\n")
             self.wfile.flush()
 
@@ -523,11 +523,37 @@ def test_chat_agent_real_mcp_tool_continuation(websocket_control, provider_endpo
         cleanup(identifier)
 
 
-@pytest.mark.parametrize("policy", ["drop-oldest", "summarize"])
-def test_chat_agent_context_policy_preserves_transcript(websocket_control, provider_endpoint, policy):
+@pytest.mark.parametrize("provider", ["openai", "anthropic"])
+def test_chat_agent_context_compacts_active_tool_results(websocket_control, provider_endpoint, provider):
+    endpoint, script, records = provider_endpoint
+    path = "/sdcard/Dikciz/context-fixture-" + uuid.uuid4().hex + ".txt"
+    data = "YWJj" * 800
+    native_call("http", "fileWrite", {"path": path, "dataBase64": data})
+    script.update(tools=[("dikciz_file_read", {"path": path})] * 12, text="Finished the reads.")
+    _, identifier = conversation(endpoint, provider, contextTokens=26000, maxOutputTokens=512)
+    try:
+        send(identifier)
+        rows = wait_turn(identifier)
+        saved = [row for row in rows if row["role"] == "tool"]
+        assert len(saved) == 12 and all(data in row["blocks"] for row in saved)
+        assert any("tool_result_compacted" in json.dumps(record["body"]["messages"]) for record in records[:-1])
+        last_request = records[-1]["body"]
+        assert_tool_pairing(last_request)
+        outbound = json.dumps(last_request["messages"])
+        assert "tool_result_compacted" in outbound
+        assert data in outbound
+    finally:
+        cleanup(identifier)
+        native_call("http", "fileManage", {"action": "delete", "path": path})
+
+
+@pytest.mark.parametrize("policy,summary_cutoff", [("drop-oldest", False), ("summarize", False), ("summarize", True)])
+def test_chat_agent_context_policy_preserves_transcript(websocket_control, provider_endpoint, policy, summary_cutoff):
     endpoint, script, records = provider_endpoint
     script["text"] = "Fixture answer."
-    _, identifier = conversation(endpoint, compaction=policy, contextTokens=12000, maxOutputTokens=512, summaryOutputTokens=256, safetyMarginTokens=256)
+    if summary_cutoff:
+        script["summary_finish_reason"] = "length"
+    _, identifier = conversation(endpoint, compaction=policy, contextTokens=22000, maxOutputTokens=512, summaryOutputTokens=256, safetyMarginTokens=256)
     try:
         for index in range(5):
             send(identifier, f"Fixture turn {index}\n" + "context " * 550)
@@ -535,7 +561,9 @@ def test_chat_agent_context_policy_preserves_transcript(websocket_control, provi
         assert len(rows) == 10
         assert len(records[-1]["body"]["messages"]) < 11
         summary = chat("read", conversationId=identifier)["conversation"]["summary"]
-        assert bool(summary) is (policy == "summarize")
+        assert bool(summary) is (policy == "summarize" and not summary_cutoff)
+        if summary_cutoff:
+            assert any("Summarize this conversation" in json.dumps(record["body"]) for record in records)
     finally:
         cleanup(identifier)
 

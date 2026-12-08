@@ -584,16 +584,41 @@ internal class DikcizChatAgent(
         return document
     }
 
+    private fun compactCurrentResults(system: Message.System, current: MutableList<Message>, budget: Int) {
+        var size = estimate(listOf(system) + current).toLong()
+        if (size <= budget) return
+        val target = budget - budget / COMPACTION_HEADROOM_DIVISOR
+        progress("Compacting tool results")
+
+        for (index in current.indices) {
+            val message = current[index] as? Message.User ?: continue
+            val result = message.parts.singleOrNull() as? MessagePart.Tool.Result ?: continue
+            val receipt = JSONObject()
+                .put("code", "tool_result_compacted")
+                .put("isError", result.isError)
+                .put("message", "Full result saved in chat. For details, narrow the read. Check actual state before repeating an action.")
+            val compact = message.copy(parts = listOf(result.copy(parts = listOf(MessagePart.Text(receipt.toString())))))
+            val saved = estimate(listOf(message)) - estimate(listOf(compact))
+            if (saved <= 0) continue
+            current[index] = compact
+            size -= saved
+            if (size <= target) return
+        }
+        if (size <= budget) return
+        error("The request and required tool history exceed the model's input budget even after shortening tool results. Shorten the request or choose a larger context.")
+    }
+
     private suspend fun context(
         id: String,
         currentMessageID: Long,
         system: Message.System,
-        current: List<Message>,
+        current: MutableList<Message>,
         profile: JSONObject,
         finalReply: Boolean,
     ): List<Message> {
         val toolReserve = if (finalReply) 0 else TOOL_SCHEMA_RESERVE
         val budget = store.inputBudget(profile, profile.getInt("maxOutputTokens"))
+        compactCurrentResults(system, current, budget - toolReserve)
         val conversation = store.conversation(id)
         val summarize = profile.getString("compaction") == "summarize"
         val covered = if (summarize) conversation.getLong("covered") else 0L
@@ -608,6 +633,8 @@ internal class DikcizChatAgent(
                 owner.getString("role") == "user" && owner.getString("state") !in ACTIVE_STATES
         }.toMutableList()
         var summary = if (summarize) conversation.getString("summary") else ""
+        var checkpoint = coveredTurn
+        var summarizeHistory = summarize
         fun messages(): List<Message> = buildList {
             add(system)
             if (summary.isNotEmpty()) {
@@ -616,15 +643,19 @@ internal class DikcizChatAgent(
             history.forEach { group -> addAll(replayTurn(group, profile)) }
             addAll(current)
         }
-        while (estimate(messages()) + toolReserve > budget) {
-            if (history.isEmpty()) error("Current input and tool results exceed the available context budget. Increase the context limit or start a new conversation.")
-            if (!summarize) {
+        while (estimate(messages()).toLong() + toolReserve > budget) {
+            if (history.isEmpty()) {
+                // Leave the stored checkpoint intact when the active request needs its space.
+                summary = ""
+                break
+            }
+            if (!summarizeHistory) {
                 history.removeAt(0)
                 continue
             }
             val prefix = mutableListOf<Message>()
             if (summary.isNotEmpty()) prefix.add(Message.User("Previous summary:\n$summary", RequestMetaInfo.Empty))
-            var lastCovered = coveredTurn
+            var lastCovered = checkpoint
             val summaryOutput = profile.getInt("summaryOutputTokens")
             val summaryProfile = JSONObject(profile.toString()).put("thinkingTokens", 0).put("reasoning", "auto")
             profile.optString("summaryModel").takeIf(String::isNotBlank)?.let {
@@ -641,13 +672,30 @@ internal class DikcizChatAgent(
                 lastCovered = group.first().getLong("id")
                 if (estimate(messages()) + toolReserve + summaryOutput <= budget) break
             }
-            if (lastCovered == coveredTurn) error("A completed turn is too large for the summarizer's context budget")
-            val summaryResponse = DikcizChatProvider(summaryProfile).use { provider ->
-                provider.stream(listOf(Message.System(SUMMARY_PROMPT, RequestMetaInfo.Empty), summaryInput(prefix)), { _, _, _, _ -> }, false, summaryOutput)
+            if (lastCovered == checkpoint) {
+                summarizeHistory = false
+                continue
             }
-            check(!DikcizChatProvider.truncated(summaryResponse.finishReason)) { "Summary was cut off. Original history is preserved." }
-            summary = summaryResponse.parts.filterIsInstance<MessagePart.Text>().joinToString("\n") { it.text }
-            if (summary.isBlank()) error("Summarizer returned no summary. Original history is preserved.")
+            progress("Summarizing chat history")
+            val nextSummary = try {
+                DikcizChatProvider(summaryProfile).use { provider ->
+                    val response = provider.stream(
+                        listOf(Message.System(SUMMARY_PROMPT, RequestMetaInfo.Empty), summaryInput(prefix)),
+                        { _, _, _, _ -> }, false, summaryOutput,
+                    )
+                    check(!DikcizChatProvider.truncated(response.finishReason)) { "Summary was cut off" }
+                    response.parts.filterIsInstance<MessagePart.Text>().joinToString("\n") { it.text }
+                        .also { check(it.isNotBlank()) { "Summarizer returned no text" } }
+                }
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (exception: Exception) {
+                logger.warn("chat_context_summary_unavailable", mapOf("error_type" to exception.javaClass.simpleName))
+                summarizeHistory = false
+                continue
+            }
+            summary = nextSummary
+            checkpoint = lastCovered
             store.updateConversation(id, ContentValues().apply { put("summary", summary); put("covered", lastCovered) })
             logger.info("chat_context_summarized", mapOf("conversation_id" to id, "covered_message_id" to lastCovered))
         }
@@ -754,6 +802,7 @@ internal class DikcizChatAgent(
         private const val SHELL_TOOL = "dikciz_shell"
         private const val ROUND_WARNING = 3
         private const val CONFIG_GET_TOOL = "dikciz_config_get"
+        const val COMPACTION_HEADROOM_DIVISOR = 8
         const val TOOL_RESULT_BUDGET_DIVISOR = 2
         val LIBRARY_WRAPPERS = setOf(DikcizChatProvider.TOOL_LIBRARY, DikcizChatProvider.TOOL_SKILL)
         const val TOOL_SCHEMA_RESERVE = 4096

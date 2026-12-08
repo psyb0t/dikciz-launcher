@@ -7,6 +7,11 @@ nav_order: 10
 
 # Changelog
 
+## [0.38.4] - 2026-12-08
+
+- Chat compacts older tool results as the active turn approaches its context limit, then continues with the results that fit. The full transcript stays available.
+- If the summary model fails, chat continues with the recent history that fits and keeps the last successful summary.
+
 ## [0.38.3] - 2026-12-08
 
 - The assistant can hide chat before reading or acting on the screen, then reopen the same conversation to report the result. It checks that Android applied each visibility change.
