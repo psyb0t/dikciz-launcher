@@ -26,7 +26,7 @@ internal class DikcizChatModelLimits(context: Context) {
         })
     }
 
-    fun selection(current: JSONObject, requested: JSONObject, limits: JSONObject): JSONObject {
+    fun selection(current: JSONObject, requested: JSONObject, limits: JSONObject, automaticOutput: Boolean): JSONObject {
         val result = JSONObject(requested.toString())
         if (requested.opt("model") !is String || requested.getString("model").isBlank()) return result
         if (requested.getString("model") != current.optString("model") && !result.has(DikcizChatSettings.VISION)) {
@@ -34,15 +34,18 @@ internal class DikcizChatModelLimits(context: Context) {
         }
         val context = positive(limits.opt("contextTokens"))
         val maximumOutput = positive(limits.opt("maxOutputTokens"))
-        if (context == null && maximumOutput == null) return result
         if (!result.has("contextTokens") && context != null) result.put("contextTokens", context)
         if (!result.has("maxOutputTokens")) {
             val selectedContext = positive(result.opt("contextTokens")) ?: current.getInt("contextTokens")
             val margin = positiveOrZero(result.opt("safetyMarginTokens")) ?: current.getInt("safetyMarginTokens")
             val summary = positive(result.opt("summaryOutputTokens")) ?: current.getInt("summaryOutputTokens")
-            val available = selectedContext - margin - summary - 1
+            val usableContext = minOf(selectedContext, context ?: selectedContext)
+            val available = usableContext - margin - summary - 1
             if (available > 0) {
-                result.put("maxOutputTokens", minOf(current.getInt("maxOutputTokens"), maximumOutput ?: available, available))
+                result.put("maxOutputTokens", minOf(
+                    if (automaticOutput) preferredOutput(requested.getString("model"), usableContext, maximumOutput) else current.getInt("maxOutputTokens"),
+                    maximumOutput ?: available, available,
+                ))
             }
         }
         val output = positive(result.opt("maxOutputTokens")) ?: current.getInt("maxOutputTokens")
@@ -52,7 +55,14 @@ internal class DikcizChatModelLimits(context: Context) {
         return result
     }
 
+    private fun preferredOutput(model: String, context: Int, ceiling: Int?): Int {
+        if (ceiling == null && !model.startsWith("glm-", ignoreCase = true)) return DikcizChatSettings.DEFAULT_OUTPUT
+        return (context / CONTEXT_SHARE).coerceIn(1, MAXIMUM_AUTO_OUTPUT)
+    }
+
     companion object {
+        private const val CONTEXT_SHARE = 4
+        private const val MAXIMUM_AUTO_OUTPUT = 32768
         private val TOKEN_FIELDS = listOf("contextTokens", "maxOutputTokens", "maxInputTokens")
         private const val MAXIMUM_MODEL_TOKENS = 10_000_000
 

@@ -120,8 +120,10 @@ internal class DikcizChatStore(private val context: Context) : SQLiteOpenHelper(
     fun createConversation(profileID: String, title: String, settings: JSONObject = JSONObject()): JSONObject {
         val provider = profile(profileID)
         val requested = JSONObject(settings.toString()).put("model", settings.opt("model") ?: provider.optString("model"))
-        val selected = modelLimits.selection(provider, requested, limits(provider, requested.optString("model")))
+        val automatic = automaticOutput(provider, requested)
+        val selected = modelLimits.selection(provider, requested, limits(provider, requested.optString("model")), automatic)
         DikcizChatSettings.resolve(provider, selected)
+        if (automatic) selected.remove("maxOutputTokens")
         val id = UUID.randomUUID().toString()
         writableDatabase.insertOrThrow("conversations", null, ContentValues().apply {
             put("id", id); put("title", title); put("profile_id", profileID); put("settings", selected.toString()); put("updated", System.currentTimeMillis())
@@ -136,18 +138,32 @@ internal class DikcizChatStore(private val context: Context) : SQLiteOpenHelper(
 
     fun effectiveProfile(id: String, requireModel: Boolean = false): JSONObject {
         val conversation = conversation(id)
-        return DikcizChatSettings.resolve(
-            profile(conversation.getString("profile_id")), JSONObject(conversation.getString("settings")), requireModel,
-        )
+        val provider = profile(conversation.getString("profile_id"))
+        return resolveSettings(provider, JSONObject(conversation.getString("settings")), requireModel)
+    }
+
+    private fun automaticOutput(provider: JSONObject, overrides: JSONObject): Boolean =
+        !overrides.has("maxOutputTokens") && provider.optBoolean("automaticOutput",
+            provider.getInt("maxOutputTokens") == DikcizChatSettings.DEFAULT_OUTPUT)
+
+    private fun resolveSettings(provider: JSONObject, overrides: JSONObject, requireModel: Boolean = false): JSONObject {
+        if (!automaticOutput(provider, overrides)) return DikcizChatSettings.resolve(provider, overrides, requireModel)
+        val requested = JSONObject(overrides.toString()).put("model", overrides.optString("model", provider.optString("model")))
+        if (!requested.has("contextTokens")) requested.put("contextTokens", provider.getInt("contextTokens"))
+        val selected = modelLimits.selection(provider, requested, limits(provider, requested.getString("model")), true)
+        return DikcizChatSettings.resolve(provider, selected, requireModel)
     }
 
     fun settings(id: String): JSONObject {
         val current = conversation(id)
-        val profile = effectiveProfile(id)
-        return JSONObject().put("settings", DikcizChatSettings.execution(profile))
-            .put("overrides", JSONObject(current.getString("settings")))
-            .put("profileId", current.getString("profile_id")).put("protocol", profile.getString("protocol"))
-            .put("modelLimits", limits(profile))
+        val provider = profile(current.getString("profile_id"))
+        val overrides = JSONObject(current.getString("settings"))
+        val resolved = resolveSettings(provider, overrides)
+        return JSONObject().put("settings", DikcizChatSettings.execution(resolved))
+            .put("overrides", overrides)
+            .put("profileId", current.getString("profile_id")).put("protocol", resolved.getString("protocol"))
+            .put("modelLimits", limits(resolved))
+            .put("automaticOutput", automaticOutput(provider, overrides))
     }
 
     @Synchronized
@@ -162,7 +178,9 @@ internal class DikcizChatStore(private val context: Context) : SQLiteOpenHelper(
         val provider = profile(selected)
         val initial = JSONObject(provider.toString())
         overrides.keys().forEach { name -> initial.put(name, overrides.get(name)) }
-        val requested = modelLimits.selection(initial, patch, limits(provider, patch.optString("model", initial.optString("model"))))
+        val automatic = automaticOutput(provider, overrides) && !patch.has("maxOutputTokens")
+        val requested = modelLimits.selection(initial, patch, limits(provider, patch.optString("model", initial.optString("model"))), automatic)
+        if (automatic) requested.remove("maxOutputTokens")
         requested.keys().forEach { name ->
             if (requested.isNull(name) && name in DikcizChatSettings.TOOL_FILTER_FIELDS) {
                 overrides.remove(name)
@@ -170,7 +188,7 @@ internal class DikcizChatStore(private val context: Context) : SQLiteOpenHelper(
                 overrides.put(name, requested.get(name))
             }
         }
-        DikcizChatSettings.resolve(provider, overrides)
+        resolveSettings(provider, overrides)
         updateConversation(id, ContentValues().apply { put("profile_id", selected); put("settings", overrides.toString()) })
         return conversation(id)
     }
@@ -237,6 +255,18 @@ internal class DikcizChatStore(private val context: Context) : SQLiteOpenHelper(
         writableDatabase.update("messages", ContentValues().apply {
             put("state", state); document?.let { put("document", it) }; blocks?.let { put("blocks", it.toString()) }
         }, "id=?", arrayOf(id.toString()))
+    }
+
+    fun finishIncomplete(ownerID: Long, replyID: Long, document: String, blocks: JSONArray) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            updateMessage(replyID, "incomplete", document, blocks)
+            updateMessage(ownerID, "incomplete")
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
     }
 
     fun markUnread(id: String) {
@@ -309,7 +339,7 @@ internal class DikcizChatStore(private val context: Context) : SQLiteOpenHelper(
                     HomeConfigStore(context).loadOrCreate().limits)
             }
             val profile = (0 until profiles.length()).map(profiles::getJSONObject).first { it.getString("id") == row.getString("profile_id") }
-            DikcizChatSettings.resolve(profile, JSONObject(row.getString("settings")))
+            resolveSettings(profile, JSONObject(row.getString("settings")))
             for (key in listOf("covered", "unread", "updated")) {
                 DikcizNativeCommands.strictInteger(row.opt(key), 0, Long.MAX_VALUE)
             }
@@ -323,7 +353,7 @@ internal class DikcizChatStore(private val context: Context) : SQLiteOpenHelper(
                 row.getString("role") !in setOf("user", "assistant", "tool") ||
                 !messageIds.add(DikcizNativeCommands.strictInteger(row.opt("id"), 1, Long.MAX_VALUE)) ||
                 !BACKUP_ID.matches(row.getString("turn_id"))) DikcizNativeCommands.invalid("Invalid message backup")
-            if (row.getString("state") !in setOf("queued", "running", "executing", "complete", "failed", "cancelled", "interrupted")) {
+            if (row.getString("state") !in setOf("queued", "running", "executing", "complete", "failed", "cancelled", "interrupted", "incomplete")) {
                 DikcizNativeCommands.invalid("Invalid restored message state")
             }
             JSONArray(row.getString("blocks"))
@@ -356,7 +386,7 @@ internal class DikcizChatStore(private val context: Context) : SQLiteOpenHelper(
                 for (index in 0 until rows.length()) {
                     val row = rows.getJSONObject(index)
                     if (table == "conversations" && !activateEvents) row.put("subscriptions", "[]")
-                    if (table == "messages" && row.optString("state") !in setOf("complete", "failed", "cancelled", "interrupted")) {
+                    if (table == "messages" && row.optString("state") !in setOf("complete", "failed", "cancelled", "interrupted", "incomplete")) {
                         row.put("state", "interrupted")
                     }
                     val values = ContentValues()

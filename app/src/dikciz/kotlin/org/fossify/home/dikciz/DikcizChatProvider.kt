@@ -162,14 +162,14 @@ internal class DikcizChatProvider(private val profile: JSONObject) : AutoCloseab
         check(ended && !finishReason.isNullOrBlank()) { "Provider stream ended without a completion reason" }
         check(!isAnthropic || anthropicStream.completed) { "Anthropic stream ended without message_stop" }
         if (isAnthropic) {
-            anthropicStream.completeReasoning().forEach { (index, reasoning) ->
+            anthropicStream.completeReasoning(requireSignature = !truncated(finishReason)).forEach { (index, reasoning) ->
                 parts["reasoning" to index] = reasoning
                 val text = reasoning.content.joinToString("\n").ifBlank { "Thinking text was not returned by the provider." }
                 onBlock("reasoning", index, text, true)
             }
         }
         partialText.forEach { (index, text) -> parts.putIfAbsent("text" to index, MessagePart.Text(text.toString())) }
-        check(parts.isNotEmpty()) { "Provider returned no text or tool calls" }
+        check(parts.isNotEmpty() || truncated(finishReason)) { "Provider returned no text or tool calls" }
         metadata = metadata.copy(modelId = model.id, metadata = buildJsonObject {
             metadata.metadata?.forEach { (name, value) -> put(name, value) }
             put("dikcizProviderIdentity", identity(profile))
@@ -272,6 +272,7 @@ internal class DikcizChatProvider(private val profile: JSONObject) : AutoCloseab
         private const val CONNECTION_TIMEOUT_MILLISECONDS = 60000L
         private const val SONNET_ADAPTIVE_MODEL = "claude-sonnet-5-5"
         val JSON = Json { ignoreUnknownKeys = true }
+        fun truncated(reason: String?): Boolean = reason == "length" || reason == "max_tokens" || reason == "model_context_window_exceeded"
         fun identity(profile: JSONObject): String = profile.getString("protocol") + ":" + profile.getString("baseUrl").trimEnd('/') + ":" + profile.getString("model")
         fun encode(message: Message): String = JSON.encodeToString(Message.serializer(), message)
         fun decode(document: String): Message = JSON.decodeFromString(Message.serializer(), document)

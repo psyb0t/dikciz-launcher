@@ -140,13 +140,15 @@ def provider_endpoint():
                 wrapper = name if script["wrapper_calls"] else "phone_call"
                 encoded = json.dumps(arguments if script["wrapper_calls"] else {"name": name, "arguments_json": json.dumps(arguments)})
                 fragments = script.get("argument_chunks", [encoded[:7], encoded[7:]])
+                if tool_results == 1 and script.get("truncate_arguments"):
+                    fragments = [encoded[:12]]
                 function = {"name": wrapper}
                 if fragments:
                     function["arguments"] = fragments[0]
                 chunk({"role": "assistant", "tool_calls": [{"index": 0, "id": "fixture-call-" + str(tool_results), "type": "function", "function": function}]})
                 for fragment in fragments[1:]:
                     chunk({"tool_calls": [{"index": 0, "function": {"arguments": fragment}}]})
-                chunk({}, "tool_calls")
+                chunk({}, script.get("cutoff_tool_reason") if tool_results == 1 and script.get("cutoff_tool_reason") else "tool_calls")
             else:
                 self.wait_for_text()
                 chunk({"role": "assistant"})
@@ -154,7 +156,7 @@ def provider_endpoint():
                     chunk({"content": text[offset:offset+3]})
                 if script["mode"] == "broken":
                     return
-                chunk({}, "stop")
+                chunk({}, script.get("finish_reason", "stop"))
             self.wfile.write(b"data: [DONE]\n\n")
             self.wfile.flush()
 
@@ -168,7 +170,7 @@ def provider_endpoint():
                     self.event({"type": "content_block_start", "index": index, "content_block": {"type": "thinking", "thinking": "", "signature": ""}}, "content_block_start")
                     if script["thinking"] != "omitted":
                         self.event({"type": "content_block_delta", "index": index, "delta": {"type": "thinking_delta", "thinking": "Fixture reasoning."}}, "content_block_delta")
-                    for fragment in ("EXAMPLE-", "DO-NOT-USE-SIGNATURE"):
+                    for fragment in script.get("signature_chunks", ("EXAMPLE-", "DO-NOT-USE-SIGNATURE")):
                         self.event({"type": "content_block_delta", "index": index, "delta": {"type": "signature_delta", "signature": fragment}}, "content_block_delta")
                 self.event({"type": "content_block_stop", "index": index}, "content_block_stop")
                 index += 1
@@ -186,7 +188,10 @@ def provider_endpoint():
                         "type": "tool_use", "id": "fixture-call-" + str(tool_results + offset),
                         "name": wrapper, "input": {},
                     }}, "content_block_start")
-                    for fragment in script.get("argument_chunks", [encoded[:8], encoded[8:]]):
+                    fragments = script.get("argument_chunks", [encoded[:8], encoded[8:]])
+                    if tool_results == 1 and script.get("truncate_arguments"):
+                        fragments = [encoded[:12]]
+                    for fragment in fragments:
                         self.event({"type": "content_block_delta", "index": index, "delta": {
                             "type": "input_json_delta", "partial_json": fragment,
                         }}, "content_block_delta")
@@ -202,7 +207,9 @@ def provider_endpoint():
                 return
             if reason != "tool_use":
                 self.event({"type": "content_block_stop", "index": index}, "content_block_stop")
-            self.event({"type": "message_delta", "delta": {"stop_reason": reason, "stop_sequence": None}, "usage": {"output_tokens": 30}}, "message_delta")
+            if tool_results == 1 and reason == "tool_use" and script.get("cutoff_tool_reason"):
+                reason = script["cutoff_tool_reason"]
+            self.event({"type": "message_delta", "delta": {"stop_reason": script.get("finish_reason", reason), "stop_sequence": None}, "usage": {"output_tokens": 30}}, "message_delta")
             self.event({"type": "message_stop"}, "message_stop")
 
     server = http.server.ThreadingHTTPServer(("0.0.0.0", 0), Handler)
@@ -313,6 +320,119 @@ def wait_chat_ready(previous_instance=None):
             consecutive = 0
         time.sleep(0.2)
     raise AssertionError("Chat listener did not stabilize")
+
+
+@pytest.mark.parametrize("provider,reason", [("openai", "length"), ("anthropic", "max_tokens")])
+def test_chat_cutoff_without_visible_text(websocket_control, provider_endpoint, provider, reason):
+    endpoint, script, _ = provider_endpoint
+    script.update(text="", finish_reason=reason, thinking="visible", signature_chunks=[])
+    _, identifier = conversation(endpoint, provider)
+    try:
+        send(identifier)
+        rows = wait_turn(identifier, "incomplete")
+        assert json.loads(rows[-1]["blocks"])[-1]["code"] == "output_limit"
+    finally:
+        cleanup(identifier)
+
+
+@pytest.mark.parametrize("provider,reason,code", [
+    ("openai", "length", "output_limit"),
+    ("anthropic", "max_tokens", "output_limit"),
+    ("anthropic", "model_context_window_exceeded", "context_limit"),
+])
+def test_chat_cutoff_partial_text(websocket_control, provider_endpoint, provider, reason, code):
+    endpoint, script, records = provider_endpoint
+    partial = "Partial fixture answer " + uuid.uuid4().hex
+    script.update(text=partial, finish_reason=reason)
+    _, identifier = conversation(endpoint, provider)
+    try:
+        send(identifier)
+        rows = wait_turn(identifier, "incomplete")
+        assert [row["state"] for row in rows] == ["incomplete", "incomplete"]
+        blocks = json.loads(rows[-1]["blocks"])
+        assert any(b["kind"] == "text" and b["text"] == partial for b in blocks)
+        assert blocks[-1]["code"] == code
+        del script["finish_reason"]
+        script.update(text="Finished the fixture answer.")
+        send(identifier, "Continue")
+        wait_turn(identifier)
+        assert len(records) == 2
+        assert partial in json.dumps(records[-1]["body"]["messages"])
+    finally:
+        cleanup(identifier)
+
+
+@pytest.mark.parametrize("provider,reason", [("openai", "length"), ("anthropic", "max_tokens")])
+@pytest.mark.parametrize("truncate_arguments", [False, True])
+def test_chat_cutoff_tools_and_recovery(websocket_control, provider_endpoint, provider, reason, truncate_arguments):
+    endpoint, script, records = provider_endpoint
+    path = "/sdcard/Dikciz/cutoff-" + uuid.uuid4().hex + ".txt"
+    saved = path + ".saved"
+    script.update(tools=[("dikciz_file_write", {"path": saved, "dataBase64": "YQ=="}),
+                         ("dikciz_file_write", {"path": path, "dataBase64": "eA=="})],
+                  cutoff_tool_reason=reason, truncate_arguments=truncate_arguments)
+    _, identifier = conversation(endpoint, provider)
+    try:
+        key = uuid.uuid4().hex
+        queued = send(identifier, request_key=key)
+        rows = wait_turn(identifier, "incomplete")
+        assert len(records) == 2
+        results = [r for r in rows if r["role"] == "tool"]
+        assert len(results) == 1
+        assert native_call("http", "fileRead", {"path": saved})["dataBase64"] == "YQ=="
+        assert send(identifier, request_key=key)["turn_id"] == queued["turn_id"]
+        native_call("http", "fileRead", {"path": path}, error="file_not_found")
+        script.update(tools=[], text="Resumed with the recorded result.")
+        send(identifier, "Continue")
+        rows = wait_turn(identifier)
+        assert len(records) == 3
+        assert_tool_pairing(records[-1]["body"])
+        history = json.dumps(records[-1]["body"]["messages"])
+        assert saved in history and path not in history.replace(saved, "")
+        assert len([r for r in rows if r["role"] == "tool"]) == 1
+    finally:
+        cleanup(identifier)
+        native_call("http", "fileManage", {"action": "delete", "path": saved})
+
+
+@pytest.mark.parametrize("provider_output,expected", [(None, 12000), (4096, 4096)])
+def test_chat_glm_output_budget_discovery(websocket_control, provider_endpoint, provider_output, expected):
+    endpoint, script, _ = provider_endpoint
+    script["models"] = [{"id": "glm-fixture", "max_input_tokens": 96000, "max_tokens": 12000}]
+    budget = {} if provider_output is None else {"maxOutputTokens": provider_output}
+    profile, identifier = conversation(endpoint, "anthropic", **budget)
+    try:
+        chat("models", profileId=profile["id"])
+        chat("configure", conversationId=identifier, settings={"model": "glm-fixture"})
+        settings = chat("settings", conversationId=identifier)
+        assert settings["settings"]["maxOutputTokens"] == expected
+        assert settings["automaticOutput"] == (provider_output is None)
+    finally:
+        cleanup(identifier)
+
+
+def test_chat_glm_output_budget_and_reasoning_cutoff(websocket_control, provider_endpoint):
+    endpoint, script, records = provider_endpoint
+    _, identifier = conversation(endpoint, "anthropic")
+    try:
+        chat("configure", conversationId=identifier, settings={"model": "glm-5.4"})
+        settings = chat("settings", conversationId=identifier)
+        assert settings["settings"]["maxOutputTokens"] == 32768
+        assert "maxOutputTokens" not in settings["overrides"]
+        script.update(text="", thinking="visible", finish_reason="max_tokens")
+        send(identifier)
+        rows = wait_turn(identifier, "incomplete")
+        assert [row["state"] for row in rows] == ["incomplete", "incomplete"]
+        assert records[-1]["body"]["max_tokens"] == 32768
+        notice = json.loads(rows[-1]["blocks"])[-1]
+        assert notice["code"] == "output_limit" and "No tools were called" in notice["text"]
+        chat("configure", conversationId=identifier, settings={"maxOutputTokens": 4096})
+        chat("configure", conversationId=identifier, settings={"model": "glm-5.4"})
+        tuned = chat("settings", conversationId=identifier)
+        assert tuned["settings"]["maxOutputTokens"] == 4096
+        assert not tuned["automaticOutput"]
+    finally:
+        cleanup(identifier)
 
 
 @pytest.mark.parametrize("provider", ["openai", "anthropic"])

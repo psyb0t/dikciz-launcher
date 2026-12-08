@@ -1217,7 +1217,7 @@ internal class DikcizChatActivity : Activity() {
                     view.text = text; view.setTextColor(ERROR)
                 }
             }
-            if (row.getString("state") in setOf("interrupted", "cancelled", "failed")) container.contentDescription = "${row.getString("role")} message ${row.getString("state")}"
+            if (row.getString("state") in setOf("interrupted", "cancelled", "failed", "incomplete")) container.contentDescription = "${row.getString("role")} message ${row.getString("state")}"
         }
     }
 

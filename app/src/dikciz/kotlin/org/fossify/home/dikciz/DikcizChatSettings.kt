@@ -25,10 +25,11 @@ Only perform owner-requested actions and configured event rules. Manage durable 
 
     fun validate(document: JSONObject, requireModel: Boolean = false): JSONObject {
         val allowed = setOf("id", "name", "protocol", "baseUrl", "apiKey", "model", "contextTokens", "maxOutputTokens",
-            "compaction", "summaryOutputTokens", "summaryModel", "reasoning", "thinkingTokens", "maximumRounds",
+            "automaticOutput", "compaction", "summaryOutputTokens", "summaryModel", "reasoning", "thinkingTokens", "maximumRounds",
             "timeoutMilliseconds", "safetyMarginTokens", "systemPrompt", "outputTokenField", KEY_READ_ONLY, VISION, "agent", KEY_TOOL_ALLOWLIST, KEY_TOOL_DENYLIST)
         if (document.keys().asSequence().any { it !in allowed }) invalid("Unknown provider profile field")
         val result = JSONObject(document.toString())
+        if (result.has("automaticOutput") && result.opt("automaticOutput") !is Boolean) invalid("Invalid automaticOutput")
         for (field in TOOL_FILTER_FIELDS) {
             if (!result.has(field)) continue
             val tools = result.optJSONArray(field) ?: invalid("$field must be an array")

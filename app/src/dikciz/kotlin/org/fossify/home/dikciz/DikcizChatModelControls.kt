@@ -142,6 +142,7 @@ internal class DikcizChatModelControls(
                 result.getJSONObject("overrides"),
                 result.getString("protocol"),
                 result.getJSONObject("modelLimits"),
+                result.getBoolean("automaticOutput"),
             )
         }
     }
@@ -152,6 +153,7 @@ internal class DikcizChatModelControls(
         overrides: JSONObject,
         protocol: String,
         initialLimits: JSONObject,
+        automaticOutput: Boolean,
     ) {
         val body = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), dp(8)) }
         val readOnly = CheckBox(activity).apply {
@@ -249,6 +251,7 @@ internal class DikcizChatModelControls(
             }
         }
         showLimits(initialLimits)
+        var suggestedOutput = initial.getInt("maxOutputTokens")
         var previousModel = initial.optString("model")
         inputs.getValue("model").addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(text: CharSequence?, start: Int, count: Int, after: Int) = Unit
@@ -262,7 +265,9 @@ internal class DikcizChatModelControls(
                 showLimits(known)
                 val current = JSONObject(initial.toString())
                 for (field in NUMBER_FIELDS) inputs[field]?.text?.toString()?.toIntOrNull()?.let { current.put(field, it) }
-                val selected = limits.selection(current, JSONObject().put("model", model), known)
+                val automatic = automaticOutput && current.getInt("maxOutputTokens") == suggestedOutput
+                val selected = limits.selection(current, JSONObject().put("model", model), known, automatic)
+                if (automatic) suggestedOutput = selected.optInt("maxOutputTokens", suggestedOutput)
                 for (field in listOf("contextTokens", "maxOutputTokens", "thinkingTokens")) {
                     if (selected.has(field)) inputs.getValue(field).setText(selected.get(field).toString())
                 }
@@ -291,7 +296,7 @@ internal class DikcizChatModelControls(
                         input.error = "Enter a whole number"
                         return@setOnClickListener
                     }
-                    settings.put(name, number)
+                    if (name != "maxOutputTokens" || !automaticOutput || number != suggestedOutput) settings.put(name, number)
                 }
                 command(JSONObject().put("action", "configure").put("conversationId", id).put("settings", settings)) { dialog.dismiss() }
             }

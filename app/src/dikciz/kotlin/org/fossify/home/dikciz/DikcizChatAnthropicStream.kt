@@ -23,10 +23,10 @@ internal class DikcizChatAnthropicStream {
         return part.copy(encrypted = signatures[index] ?: part.encrypted)
     }
 
-    fun completeReasoning(): Map<Int, MessagePart.Reasoning> {
+    fun completeReasoning(requireSignature: Boolean): Map<Int, MessagePart.Reasoning> {
         return texts.mapValues { (index, text) ->
             val signature = signatures[index]
-            check(!signature.isNullOrBlank()) { "Anthropic thinking block has no replay signature" }
+            check(!requireSignature || !signature.isNullOrBlank()) { "Anthropic thinking block has no replay signature" }
             MessagePart.Reasoning(content = listOf(text.toString()), encrypted = signature)
         }
     }

@@ -171,8 +171,18 @@ internal class DikcizChatAgent(
                     blocks.put(JSONObject().put("kind", "notice").put("code", reason.name.lowercase())
                         .put("text", reason.message))
                 }
-                if (response.finishReason in setOf("length", "max_tokens")) {
-                    blocks.put(JSONObject().put("kind", "notice").put("text", "Provider output limit reached. The answer may be incomplete."))
+                if (DikcizChatProvider.truncated(response.finishReason)) {
+                    val contextFull = response.finishReason == "model_context_window_exceeded"
+                    val code = if (contextFull) "context_limit" else "output_limit"
+                    val limit = if (contextFull) "Context window" else "Output limit"
+                    val outcome = if (executedCalls == 0) "No tools were called." else "Earlier tool results are saved."
+                    val recovery = if (contextFull) "Shorten the context before continuing." else "Adjust Maximum output in Tune before continuing."
+                    blocks.put(JSONObject().put("kind", "notice").put("code", code)
+                        .put("text", "$limit reached. $outcome No calls from the cut-off response ran. $recovery"))
+                    store.finishIncomplete(queued.getLong("id"), rowID, DikcizChatProvider.encode(response), blocks)
+                    logger.warn("chat_turn_incomplete", mapOf("turn_id" to turnID, "reason" to code, "tool_count" to executedCalls))
+                    changed()
+                    return
                 }
                 store.updateMessage(rowID, "complete", DikcizChatProvider.encode(response), blocks)
                 current.add(response)
@@ -485,7 +495,7 @@ internal class DikcizChatAgent(
         }
         val messages = store.displayMessages(id)
         val last = messages.lastOrNull { it.optString("role") == "assistant" }
-        return JSONObject().put("conversationId", id).put("agent", entry.name).put("state", "complete")
+        return JSONObject().put("conversationId", id).put("agent", entry.name).put("state", last?.getString("state") ?: "interrupted")
             .put("response", last?.optString("blocks")?.let(::JSONArray) ?: JSONArray())
     }
 
@@ -609,6 +619,7 @@ internal class DikcizChatAgent(
             val summaryResponse = DikcizChatProvider(summaryProfile).use { provider ->
                 provider.stream(listOf(Message.System(SUMMARY_PROMPT, RequestMetaInfo.Empty), summaryInput(prefix)), { _, _, _, _ -> }, false, summaryOutput)
             }
+            check(!DikcizChatProvider.truncated(summaryResponse.finishReason)) { "Summary was cut off. Original history is preserved." }
             summary = summaryResponse.parts.filterIsInstance<MessagePart.Text>().joinToString("\n") { it.text }
             if (summary.isBlank()) error("Summarizer returned no summary. Original history is preserved.")
             store.updateConversation(id, ContentValues().apply { put("summary", summary); put("covered", lastCovered) })
@@ -624,6 +635,13 @@ internal class DikcizChatAgent(
             JSONArray(owner.getString("blocks")).getJSONObject(0).getString("text"), RequestMetaInfo.Empty,
         ))
         rows.forEachIndexed { index, row ->
+            if (row.getString("role") == "assistant" && row.getString("state") == "incomplete") {
+                val blocks = JSONArray(row.getString("blocks"))
+                val text = (0 until blocks.length()).map(blocks::getJSONObject)
+                    .filter { it.optString("kind") == "text" }.joinToString("") { it.optString("text") }
+                if (text.isNotBlank()) add(Message.Assistant(text, ResponseMetaInfo.Empty))
+                return@forEachIndexed
+            }
             if (row.getString("role") != "assistant" || row.getString("state") != "complete" || row.getString("document").isBlank()) {
                 return@forEachIndexed
             }
@@ -639,7 +657,9 @@ internal class DikcizChatAgent(
                 }
             }
         }
-        if (owner.getString("state") != "complete") {
+        if (owner.getString("state") == "incomplete") {
+            add(Message.User("The earlier response was cut off. Its tool calls were skipped. Continue from the partial reply and recorded tool results. Do not repeat completed actions.", RequestMetaInfo.Empty))
+        } else if (owner.getString("state") != "complete") {
             add(Message.User("Earlier turn ended with status ${owner.getString("state")}. Completed tool results above remain valid. Unrecorded tool outcomes are uncertain. Inspect actual state before retrying any side effect.", RequestMetaInfo.Empty))
         }
     }

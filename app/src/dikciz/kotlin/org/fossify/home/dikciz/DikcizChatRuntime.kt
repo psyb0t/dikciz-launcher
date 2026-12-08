@@ -165,7 +165,11 @@ internal class DikcizChatRuntime private constructor(private val context: Applic
                 .put("fullScreen", fullScreen).put("activeConversationId", activeConversation)
                 .put("unread", store.conversations().sumOf { it.getInt("unread") })
             "profiles" -> JSONObject().put("profiles", store.profiles())
-            "profileSave" -> store.saveProfile(DikcizChatSettings.validate(request.getJSONObject("profile")))
+            "profileSave" -> request.getJSONObject("profile").let { supplied ->
+                store.saveProfile(DikcizChatSettings.validate(supplied).apply {
+                    if (!has("automaticOutput")) put("automaticOutput", !supplied.has("maxOutputTokens"))
+                })
+            }
             "models" -> discoverModels(request.getString("profileId"))
             "create" -> store.createConversation(request.getString("profileId"), request.optString("title", "New conversation"), request.optJSONObject("settings") ?: JSONObject())
             "list" -> DikcizNativeCommands.page(store.conversations(), request)

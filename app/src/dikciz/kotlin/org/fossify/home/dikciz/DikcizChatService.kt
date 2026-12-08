@@ -136,7 +136,7 @@ internal class DikcizChatService : Service() {
                     .setSmallIcon(R.drawable.dikciz_brand_mark)
                     .setContentTitle(when (outcome) {
                         "cancelled" -> "Dikciz stopped"
-                        "failed", "interrupted" -> "Dikciz needs attention"
+                        "failed", "interrupted", "incomplete" -> "Dikciz needs attention"
                         else -> "Dikciz has a reply"
                     })
                     .setContentText("Open your conversation to read it")

@@ -152,7 +152,7 @@ Tap the cheese beside the launcher controls. The chat opens as a half-screen pan
 
 The current OpenAI-compatible protocol is streaming Chat Completions; Anthropic-compatible uses streaming Messages. A provider template does not make every model or API feature compatible. Read [provider settings](embedded-chat.md#connect-a-provider) before choosing an endpoint that only supports another protocol.
 
-Known model metadata can fill token limits. Unknown models need manual values. Maximum output is both the provider response cap and a reserve subtracted from total context alongside the safety margin. Choose `drop-oldest` to omit older complete exchanges from outgoing requests, or `summarize` to replace an older prefix with a saved summary. Both keep the full local transcript.
+Known model metadata can fill token limits. For GLM, a 131072-token context defaults to a 32768-token reply reserve unless the provider reports a lower ceiling. Use Tune to set an explicit budget. Maximum output is both the provider response cap and a reserve subtracted from total context alongside the safety margin. Choose `drop-oldest` to omit older complete exchanges from outgoing requests, or `summarize` to replace an older prefix with a saved summary. Both keep the full local transcript.
 
 Start with **Read-only phone access** enabled in model settings. Ask the assistant to inspect battery state and explain the result. Read-only mode hides write tools and independently blocks direct write calls in the executor. A model cannot bypass it with an argument. Permission prompts, app launches, shell commands and messaging are writes, so arrange needed grants yourself before this exercise.
 

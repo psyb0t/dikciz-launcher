@@ -54,7 +54,7 @@ To change an existing conversation's provider, open **Chat options**, then **Cha
 
 Model limits come first from provider discovery, then from the bundled exact-ID catalog. OpenAI's Models API does not report token limits, so its documented models use that catalog. Anthropic and compatible hosts can supply context and output metadata directly. Unknown IDs show unavailable limits and keep manual budgets. Discovery follows all bounded model pages. Refreshing discovery or opening a conversation preserves saved budgets. Cached provider limits survive launcher restarts and are invalidated when the connection is edited.
 
-The native model settings show the known context/output ceilings. Selecting a model or typing a known ID fills its context size. The editable reply reserve stays at the current value when it fits; it is reduced when needed to leave room for the safety margin and summary. An inherited thinking budget that no longer fits is disabled. Providing explicit context/output values in `create` or `configure` keeps those values. Re-selecting a known model without token fields restores its context default. A separate documented input ceiling also bounds outbound chat and summary requests.
+The native model settings show the known context/output ceilings. Selecting a model or typing a known ID fills its context size. Automatic output reserves one quarter of context, up to 32,768 tokens, for GLM models and models with a known output ceiling. Other models start at 4,096. Known output ceilings and room for input, summary and safety margin bound the reserve. An inherited thinking budget that no longer fits is disabled. Providing explicit context/output values in `create` or `configure` keeps those values. Re-selecting a known model without token fields restores its context default. A separate documented input ceiling also bounds outbound chat and summary requests.
 
 | Setting | Behavior |
 | --- | --- |
@@ -63,9 +63,9 @@ The native model settings show the known context/output ceilings. Selecting a mo
 | API key | Stored separately from public profile data, encrypted with Android Keystore AES-GCM. Reads omit it. Blank in an existing profile's UI retains the key. An explicit empty `apiKey` in the API clears it. Changing host or protocol without explicitly supplying a replacement clears the old key. |
 | Read-only phone access | Boolean `readOnly`, default `false`. Filters tool discovery and enforces access in the executor for this conversation. |
 | Supports vision | Boolean `supportsVision`, default `false`. Enable it for a model that accepts image input. Screen explanations always request accessibility text and add the display screenshot when enabled. |
-| Model ID | Per-conversation model selected in the API-backed dropdown or entered manually. Selecting a known model fills its context window and clamps the current reply reserve to its output ceiling and available input space. Explicit context/output values in the same request win. Unknown models retain the current budgets. |
+| Model ID | Per-conversation model selected in the API-backed dropdown or entered manually. Selecting a known model fills its context window and fits the reply reserve to its output ceiling and available input space. Explicit context/output values in the same request win. Models without known limits keep the configured context. |
 | Total context tokens | Combined input and output allowance, filled from known model limits when selecting a model. Unknown models start at `131072`; manual values remain editable. |
-| Maximum output | Actual provider output cap and reserved reply allowance, default `4096`. |
+| Maximum output | Actual provider output cap and reserved reply allowance, editable in Tune. Reasoning and tool calls share the output budget with visible text. |
 | Context policy | `drop-oldest` or `summarize`. See below. |
 | Summary model | Optional model ID at the same provider. Blank uses the chat model. It must support the configured context size. |
 | Summary output | Summary response cap, default `2048`. |
@@ -76,6 +76,8 @@ The native model settings show the known context/output ceilings. Selecting a mo
 | Turn timeout | Default `300000` milliseconds for the complete turn, including tool work and compaction. |
 | Context safety margin | Default `1024` reserved tokens beyond the output allowance. |
 | Additional system instructions | Owner instructions appended to the built-in Dikciz identity and phone-operation rules. |
+
+When a provider reports an output or context cutoff, the request and response show `incomplete`. Partial text stays visible. Dikciz skips every tool call from that response, even if its arguments look complete. Earlier tool results remain in history. For an output cutoff, adjust Maximum output in **Tune**. For a full context window, shorten the input. Send a follow-up to continue with the saved text and results. Reading history does not rerun earlier calls.
 
 **Tune** opens model settings for the current conversation and edits its context size, maximum output/reply reserve, reasoning, thinking budget, compaction, summary model/output, timeout, tool-round limit, safety margin and additional instructions. These values do not change another conversation or create another provider. Changes require an idle conversation; stop active work first. Switching to a different provider retains read-only access and resets the other conversation overrides to that provider's defaults so incompatible model/thinking settings do not carry over.
 
@@ -159,9 +161,11 @@ A connection-only profile needs `name`, `protocol`, `baseUrl` and optional `apiK
 {"action":"configure","conversationId":"CONVERSATION_ID","settings":{"model":"MODEL_ID","contextTokens":131072,"maxOutputTokens":8192,"reasoning":"medium"}}
 ```
 
+A new provider with no explicit output budget uses automatic sizing. Supplying `maxOutputTokens` at profile creation sets a fixed provider budget. Older profiles stored 4096 even when the owner omitted the field. Dikciz treats that legacy provider value as automatic. A saved conversation override of 4096 stays fixed.
+
 Partial settings patches preserve the other overrides. Credentials, host and protocol are rejected inside `settings`; use `profileSave` to edit a connection. Invalid budgets leave persisted settings unchanged.
 
-Queue acceptance is not completion. Poll `read` for complete, failed, cancelled or interrupted messages and inspect tool outcomes. Common errors include `validation_failed`, `chat_profile_missing`, `chat_conversation_missing`, `chat_provider_error`, `chat_busy` and `chat_request_conflict`.
+Queue acceptance is not completion. Poll `read` for complete, incomplete, failed, cancelled or interrupted messages and inspect tool outcomes. Common errors include `validation_failed`, `chat_profile_missing`, `chat_conversation_missing`, `chat_provider_error`, `chat_busy` and `chat_request_conflict`.
 
 ## Development and tests
 

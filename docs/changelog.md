@@ -7,6 +7,11 @@ nav_order: 10
 
 # Changelog
 
+## [0.38.2] - 2026-12-08
+
+- Chat chooses an automatic output budget from model limits and available context. GLM can use up to 32,768 output tokens, and explicit conversation budgets stay editable.
+- Output and context cutoffs mark a turn incomplete and preserve partial text and earlier tool results. Tool calls from the cut-off response are skipped. Send a follow-up in the same chat to continue from the saved results.
+
 ## [0.38.1] - 2026-11-28
 
 - The home and scripting guides walk through building apps, grouping shortcuts and tracing events. Each bundled app has setup instructions, including Impact Response.
