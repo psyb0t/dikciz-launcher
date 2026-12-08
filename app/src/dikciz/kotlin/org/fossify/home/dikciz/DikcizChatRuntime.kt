@@ -163,6 +163,7 @@ internal class DikcizChatRuntime private constructor(private val context: Applic
         val result = when (action) {
             "status" -> JSONObject().put("busy", busy()).put("visible", activity.get() != null)
                 .put("fullScreen", fullScreen).put("activeConversationId", activeConversation)
+                .put("visibleConversationId", visibleConversation ?: JSONObject.NULL)
                 .put("unread", store.conversations().sumOf { it.getInt("unread") })
             "profiles" -> JSONObject().put("profiles", store.profiles())
             "profileSave" -> request.getJSONObject("profile").let { supplied ->

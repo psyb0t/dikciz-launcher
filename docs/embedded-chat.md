@@ -16,6 +16,8 @@ Tap **Chats** in the header to browse saved conversations. Search their titles o
 
 Open **Chat options** (the ellipsis) for model controls, quick tasks, routines, event rules and provider profiles. This screen leaves the transcript and its draft in place. Stop a busy conversation before changing its provider or deleting it.
 
+For questions about the current screen or requests to interact with it, the assistant uses `phone_chat_visibility` to hide its panel, reads a fresh screen snapshot, and reopens the same conversation after checking the result. The tool follows the conversation's chat-control permissions.
+
 ## Background activity and Stop
 
 Open the notification shade in any app and tap **Open chat** on **Dikciz chat**. This quiet ongoing shortcut opens the normal half-screen conversation over that app, including while the assistant is idle. It does not keep an extra service running and does not require overlay access for a user-initiated tap. Opening it does not send a message. With no configured conversation, it opens the first-run chat instead.

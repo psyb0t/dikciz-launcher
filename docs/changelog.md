@@ -7,6 +7,10 @@ nav_order: 10
 
 # Changelog
 
+## [0.38.3] - 2026-12-08
+
+- The assistant can hide chat before reading or acting on the screen, then reopen the same conversation to report the result. It checks that Android applied each visibility change.
+
 ## [0.38.2] - 2026-12-08
 
 - Chat chooses an automatic output budget from model limits and available context. GLM can use up to 32,768 output tokens, and explicit conversation budgets stay editable.

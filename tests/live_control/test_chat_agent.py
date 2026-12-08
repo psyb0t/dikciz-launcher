@@ -322,6 +322,27 @@ def wait_chat_ready(previous_instance=None):
     raise AssertionError("Chat listener did not stabilize")
 
 
+def test_chat_agent_controls_own_visibility(websocket_control, provider_endpoint):
+    endpoint, script, records = provider_endpoint
+    script["wrapper_calls"] = [
+        ("phone_chat_visibility", {"action": "hide"}),
+        ("phone_chat_visibility", {"action": "show"}),
+    ]
+    _, identifier = conversation(endpoint)
+    try:
+        chat("show", conversationId=identifier)
+        send(identifier, "Look at the current screen")
+        rows = wait_turn(identifier)
+        results = [row for row in rows if row["role"] == "tool"]
+        assert len(results) == 2
+        assert "hidden" in results[0]["blocks"]
+        assert "shown" in results[1]["blocks"]
+        assert chat("status")["visibleConversationId"] == identifier
+        assert any(tool["function"]["name"] == "phone_chat_visibility" for tool in records[0]["body"]["tools"])
+    finally:
+        cleanup(identifier)
+
+
 @pytest.mark.parametrize("provider,reason", [("openai", "length"), ("anthropic", "max_tokens")])
 def test_chat_cutoff_without_visible_text(websocket_control, provider_endpoint, provider, reason):
     endpoint, script, _ = provider_endpoint

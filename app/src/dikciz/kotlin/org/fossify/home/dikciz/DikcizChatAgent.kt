@@ -133,7 +133,12 @@ internal class DikcizChatAgent(
                 val system = Message.System((instructions + finalInstructions).joinToString("\n"), RequestMetaInfo.Empty)
                 val tools = if (catalogue == null) emptyList() else {
                     DikcizChatCoreTools.descriptors(catalogue) + DikcizChatProvider.TOOLS.filter { tool ->
-                        tool.name !in LIBRARY_WRAPPERS || permitted(DikcizAssistantLibrary.DEFINITION.tool)
+                        when (tool.name) {
+                            DikcizChatProvider.TOOL_CHAT_VISIBILITY -> (0 until catalogue.length())
+                                .any { catalogue.getJSONObject(it).getString("name") == DikcizChatCommands.DEFINITION.tool }
+                            in LIBRARY_WRAPPERS -> permitted(DikcizAssistantLibrary.DEFINITION.tool)
+                            else -> true
+                        }
                     }
                 }
                 val blocks = JSONArray()
@@ -391,6 +396,7 @@ internal class DikcizChatAgent(
                 arguments.optString("offset", "0").toIntOrNull() ?: DikcizNativeCommands.invalid("Invalid search offset"),
                 arguments.optString("limit", "5").toIntOrNull() ?: DikcizNativeCommands.invalid("Invalid search limit"),
             )
+            DikcizChatProvider.TOOL_CHAT_VISIBILITY -> changeChatVisibility(arguments.getString("action"))
             "phone_call" -> callPhone(arguments.getString("name"), DikcizChatToolArguments.parse(arguments.getString("arguments_json")))
             in LIBRARY_WRAPPERS -> {
                 if (call.tool == DikcizChatProvider.TOOL_SKILL) arguments.put("action", DikcizAssistantLibrary.ACTION_LOAD_SKILL)
@@ -403,6 +409,26 @@ internal class DikcizChatAgent(
             in DikcizChatCoreTools.names -> callPhone(call.tool, arguments)
             else -> toolError("unknown_tool", "Discover a supported phone tool first")
         }
+    }
+
+    private suspend fun changeChatVisibility(action: String): JSONObject {
+        if (action !in setOf("hide", "show")) DikcizNativeCommands.invalid("Choose hide or show")
+        val tool = DikcizChatCommands.DEFINITION.tool
+        val result = callPhone(tool, JSONObject().put("action", action).put("conversationId", currentConversationID))
+        if (result.optBoolean("isError")) return result
+
+        repeat(CHAT_VISIBILITY_POLLS) {
+            val status = callPhone(tool, JSONObject().put("action", "status"))
+            if (status.optBoolean("isError")) return status
+            val state = status.optJSONObject("structuredContent")
+            if (state != null && state.optBoolean("visible") == (action == "show")) {
+                if (action == "hide" || state.optString("visibleConversationId") == currentConversationID) {
+                    return JSONObject().put("state", if (action == "show") "shown" else "hidden")
+                }
+            }
+            kotlinx.coroutines.delay(CHAT_VISIBILITY_POLL_MILLISECONDS)
+        }
+        return toolError("chat_visibility_unconfirmed", "Android did not confirm the requested chat visibility")
     }
 
     private suspend fun callPhone(name: String, arguments: JSONObject): JSONObject {
@@ -714,6 +740,8 @@ internal class DikcizChatAgent(
     }
 
     private companion object {
+        const val CHAT_VISIBILITY_POLLS = 30
+        const val CHAT_VISIBILITY_POLL_MILLISECONDS = 100L
         const val MAXIMUM_AGENT_DEPTH = 2
         const val MAXIMUM_AGENT_PROMPT = 32768
         val TOOL_NAME = Regex("[a-z][a-z0-9_]{0,79}")

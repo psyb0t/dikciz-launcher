@@ -1,5 +1,7 @@
 # Assistant tool contracts and access
 
+Screen tasks: phone_chat_visibility hide, inspect, verify, then show.
+
 The embedded assistant receives typed tools for Home, files, shell commands, command jobs, scripts and custom apps. Use their advertised parameters directly. The same executor checks access and validates calls from chat, MCP, HTTP and WebSocket.
 
 For other tools and documentation, the assistant has these wrappers:

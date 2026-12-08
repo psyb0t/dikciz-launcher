@@ -279,7 +279,10 @@ internal class DikcizChatProvider(private val profile: JSONObject) : AutoCloseab
         private fun parameter(name: String, description: String) = ToolParameterDescriptor(name, description, ToolParameterType.String)
         const val TOOL_SKILL = "phone_skill"
         const val TOOL_LIBRARY = "phone_library"
+        const val TOOL_CHAT_VISIBILITY = "phone_chat_visibility"
         val TOOLS = listOf(
+            ToolDescriptor(TOOL_CHAT_VISIBILITY, "Hide the chat before inspecting or interacting with the screen. Show this conversation again after verifying the result so the owner can read your reply.",
+                requiredParameters = listOf(parameter("action", "hide or show"))),
             ToolDescriptor("phone_tools", "Search the phone MCP tool catalogue and return input schemas. Discovery never executes an action. Search a task, exact identifier or keywords. Ranked results support aliases, prefixes and typo correction. Use phone_call to execute a discovered tool. Follow hasMore with nextOffset to see more tools.",
                 requiredParameters = listOf(parameter("query", "Ranked task or identifier search; empty lists the first page.")),
                 optionalParameters = listOf(parameter("offset", "Decimal offset for the next page, initially 0."))),
