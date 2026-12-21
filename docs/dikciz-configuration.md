@@ -140,7 +140,7 @@ Supported widget types are:
 | --- | --- |
 | `html` | A resizable WebView with local HTML, CSS, JavaScript, and state. |
 | `app` | One explicit Android activity shortcut. |
-| `appGroup` | A native group of up to 32 Android activity components, made by dropping one app tile onto another. |
+| `appGroup` | A native group of up to 32 Android activity components. Groups added through the picker or automation start at 1×1. Dropping one app tile onto another uses the target's cell. |
 | `provider` | A native third-party Android AppWidget provider card. |
 | `scriptDashboard` | Native view for script state, logs, enablement, and editing. |
 

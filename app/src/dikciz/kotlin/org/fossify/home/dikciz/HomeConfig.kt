@@ -163,7 +163,7 @@ internal sealed interface HomeWidget {
  */
 internal object DikcizWidgetSpans {
     val APP = DikcizGridSpan(columnSpan = 1, rowSpan = 1)
-    val APP_GROUP = DikcizGridSpan(columnSpan = 2, rowSpan = 1)
+    val APP_GROUP = APP
     val HTML = DikcizGridSpan(columnSpan = 2, rowSpan = 2)
     val PROVIDER = DikcizGridSpan(columnSpan = 2, rowSpan = 2)
     val SCRIPT_DASHBOARD = DikcizGridSpan(columnSpan = 4, rowSpan = 3)

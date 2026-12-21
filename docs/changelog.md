@@ -7,6 +7,10 @@ nav_order: 10
 
 # Changelog
 
+## [0.38.5] - 2026-12-21
+
+- New app folders created through the picker or the assistant occupy one grid cell. Saved folders keep their existing sizes.
+
 ## [0.38.4] - 2026-12-08
 
 - Chat compacts older tool results as the active turn approaches its context limit, then continues with the results that fit. The full transcript stays available.

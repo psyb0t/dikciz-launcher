@@ -30,7 +30,6 @@ QUICK_SWIPE_MILLISECONDS = 120
 FOLDER_HOVER_SECONDS = 0.5
 FIRST_COLUMN = 0
 SECOND_COLUMN = 1
-GROUP_PREFERRED_COLUMN_SPAN = 2
 
 
 def app_widget(widget_id: str, title: str, component: str, column: int) -> dict[str, Any]:
@@ -130,7 +129,7 @@ def test_add_widget_populated_app_group(
     assert created["title"] == GROUP_WIDGET_TITLE
     assert created["components"] == components
     assert created["cell"] == {
-        "column": SECOND_COLUMN, "row": 0, "columnSpan": GROUP_PREFERRED_COLUMN_SPAN, "rowSpan": 1,
+        "column": SECOND_COLUMN, "row": 0, "columnSpan": 1, "rowSpan": 1,
     }
     assert created["memberCount"] == len(components)
 

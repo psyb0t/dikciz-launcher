@@ -385,7 +385,7 @@ A native page is one fixed viewport and does not grow, so on a normal home `scro
 
 `addWidget` creates one top-level item and selects its page. Pass `widgetType` as `html`, `appGroup`, or `scriptDashboard`. Optional `pageId` targets a specific page. Omit it to use the current page. The command uses the first fitting free cells, reading left to right and then down. Use `widgetMove` and `widgetResize` for specific placement. A missing or locked page returns `page_not_found` or `page_locked` without inserting a widget.
 
-For `appGroup`, supply `components` as an ordered array of 1 to 32 unique Android component strings and an optional `title`. Each component string must fit in 512 characters. Omitting the title uses the default group label. `components` and `title` apply only to app groups. The result includes the saved `components`, `memberCount`, `address` and `cell`. Existing widgets keep their cells. To target main Home even when viewing another page, take `pageId` from `homeGet` at `pages.home.id`.
+For `appGroup`, supply `components` as an ordered array of 1 to 32 unique Android component strings and an optional `title`. Each component string must fit in 512 characters. Omitting the title uses the default group label. `components` and `title` apply only to app groups. A new group occupies one column and one row. The result includes the saved `components`, `memberCount`, `address` and `cell`. Existing widgets keep their cells. To target main Home even when viewing another page, take `pageId` from `homeGet` at `pages.home.id`.
 
 App shortcuts keep the existing `appAction` route with `addShortcut`, and Android provider widgets keep the native picker because Android owns their binding step.
 
